@@ -13,3 +13,8 @@ Contents
 
    usage
    Hardware
+   Main
+   Hardware and Action Drivers
+   Pinout and Wiring Diagram
+   Media
+   
