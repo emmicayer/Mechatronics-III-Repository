@@ -12,12 +12,12 @@ Contents
 
 .. toctree::
 
-   Printed Circuit Board Design
    Hardware
-   Main
-   Hardware and Action Drivers
+   Printed Circuit Board Design
    Pinout and Wiring Diagram
    Mechanical Design
+   Main
+   Hardware and Action Drivers
    Media
    
    
