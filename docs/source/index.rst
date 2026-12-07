@@ -4,6 +4,7 @@ Mechatronics B2EMO Robot Documentation
 Project Overview
 --------
 
+C++
 
 
 Contents
@@ -11,11 +12,11 @@ Contents
 
 .. toctree::
 
-   usage
+   Printed Circuit Board Design
    Hardware
    Main
    Hardware and Action Drivers
    Pinout and Wiring Diagram
    Media
-   Printed Circuit Board Design 
+   
    
