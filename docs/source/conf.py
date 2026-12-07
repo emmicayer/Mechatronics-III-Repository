@@ -2,7 +2,7 @@
 
 # -- Project information
 
-project = 'Lumache'
+project = 'Mechatronics B2EMO Robot Documentation'
 copyright = '2026, Cayer, Bermack, Maxwell'
 author = 'Emmi Cayer, Caleb Bermack, Erin Maxwell'
 
