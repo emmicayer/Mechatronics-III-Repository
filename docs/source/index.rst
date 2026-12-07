@@ -17,6 +17,7 @@ Contents
    Main
    Hardware and Action Drivers
    Pinout and Wiring Diagram
+   Mechanical Design
    Media
    
    
