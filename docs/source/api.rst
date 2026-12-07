@@ -1,5 +1,5 @@
 Hardware
-===
+===================================
 
 .. autosummary::
    :toctree: generated
