@@ -3,3 +3,14 @@ Hardware and Action Drivers
 
 For this project, we designed and implemented __________________ drivers as classes ________________. CHECK THIS These classes have objects defined in main, and are called out and utilized by tasks in our task scheduler. Each driver performs a very different action in our code, and is explained in detail in each respective file. CHECK THIS 
 
+Contents
+--------
+
+.. toctree::
+
+  Motor Driver
+  IMU Driver
+  LED Driver
+  Touch Sensor Driver
+   
+
