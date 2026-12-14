@@ -8,7 +8,7 @@ These are three objects in the Motor class, one for each motor or linear actuato
 
 
 Motor Driver Header Code
-----
+--------------------------------
 
 
 .. literalinclude:: ../../source/code/motor.h
@@ -17,7 +17,7 @@ Motor Driver Header Code
 
 
 Motor Driver Source Code
-----
+--------------------------------
 
 .. literalinclude:: ../../source/code/motor.cpp
    :language: cpp
