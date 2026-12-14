@@ -8,7 +8,6 @@ Contents
 
 .. toctree::
 
-  Main
   Motor Driver
   IMU Driver
   LED Driver
