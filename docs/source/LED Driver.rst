@@ -8,7 +8,7 @@ LED Driver Header Code
 ----
 
 
-.. literalinclude:: ../../source/code/LED.h
+.. literalinclude:: code/LED.h
    :language: cpp
    :linenos:
 
@@ -16,6 +16,6 @@ LED Driver Header Code
 LED Driver Source Code
 ----
 
-.. literalinclude:: ../../source/code/LED.cpp
+.. literalinclude:: code/LED.cpp
    :language: cpp
    :linenos:
