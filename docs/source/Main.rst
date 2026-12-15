@@ -7,7 +7,7 @@ Main Header Code
 ----
 
 
-.. literalinclude:: ../../Source/code/main.h
+.. literalinclude:: code/main.h
    :language: cpp
    :linenos:
 
@@ -16,6 +16,6 @@ Motor Driver Source Code
 ----
 
 
-.. literalinclude:: ../../Source/code/main.cpp
+.. literalinclude:: code/main.cpp
    :language: cpp
    :linenos:
