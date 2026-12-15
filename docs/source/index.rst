@@ -17,8 +17,7 @@ Contents
    Printed Circuit Board Design
    Pinout and Wiring Diagram
    Mechanical Design
-   Main
-   Hardware and Action Drivers
+   Software 
    Media
    
    
