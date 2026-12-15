@@ -18,6 +18,6 @@ Motor Driver Header Code
 Motor Driver Source Code
 --------------------------------
 
-.. literalinclude:: ../../source/code/motor.cpp
+.. literalinclude:: code/motor.cpp
    :language: cpp
    :linenos:
