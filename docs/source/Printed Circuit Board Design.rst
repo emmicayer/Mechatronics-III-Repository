@@ -45,3 +45,7 @@ Bring up and Operation
 Getting our board operational after receiving it from JLCPCB went smoothly overall with one major hurdle. We powered our board with 12V from the power supply to our XT30 connector. 12V reached our buck converter input as expected and its output and the LDO input read 6V as expected. The LDO output to the VDD plane was supposed to be 3.3V but was instead ~5.3V. Our LDO was not working as expected because its GND and input pins were switched from the intended position. The pins were correctly connected in our Fusion file, but an older version must have been submitted to JLCPCB that did not have this fix. To fix this, we desoldered and rotated our LDO so that its input pin would lie on the correct pad. Then, we soldered a piece of wire from the GND pad to the GND pin of the chip. This solved the issue completely and the STM32 was fortunately not fried from receiving 5.3V. 
 
 After this, getting the motors, actuator, lights, and sensors working was quite straightforward. We did have to assemble the female JST connectors for our motors manually since our motor wires did not come with them assembled. This was a bit of a pain, but we managed to get it all wired properly.
+
+.. figure:: photos/WiredBoard.jpg
+   :align: center
+   :height: 500px
