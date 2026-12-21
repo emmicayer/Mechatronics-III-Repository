@@ -46,17 +46,11 @@ The linear actuator does not provide postion feedback to the microcontroller, so
 Main Loop
 ----------
 
-After initalization, the program enters a loop that runs repeatedly while the robot is powered on. The loop checks 
-
-
-
-_____________________________________. This file initializes the __________________
-
-Creates objects
+After initalization, the program enters a loop that runs repeatedly while the robot is powered on. The loop checks for new events and updates the robot's control logic. 
 
 
 Main Header Code
-----
+------------------
 
 
 .. literalinclude:: code/main.h
@@ -65,7 +59,7 @@ Main Header Code
 
 
 Motor Driver Source Code
-----
+---------------------------
 
 
 .. literalinclude:: code/main.cpp
