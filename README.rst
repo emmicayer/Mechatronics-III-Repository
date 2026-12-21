@@ -18,8 +18,8 @@ the robot's inputs and outputs.
 Project Team
 --------------
 
-Emmi Cayer
-Caleb Bermack
+Emmi Cayer,
+Caleb Bermack, &
 Erin Maxwell
 
 System Overview
