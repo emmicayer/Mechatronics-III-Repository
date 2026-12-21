@@ -10,7 +10,7 @@ STM32 Pinout
 --------
 .. figure:: photos/B2EMOPinout.jpg
    :align: center
-   :height: 400px
+   :height: 500px
 
 STM32 Wiring Diagram
 --------
