@@ -13,5 +13,5 @@ STM32 Pinout
 
 STM32 Wiring Diagram
 --------
-.. figure:: photos/B2 EMO Wiring Diagram.png
+.. figure:: photos/B2EMOWiringDiagram.jpg
    :align: center
