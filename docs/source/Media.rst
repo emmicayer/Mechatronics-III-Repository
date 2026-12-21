@@ -13,6 +13,7 @@ B2EMO Demonstration
 --------------------
 
 The following video shows the B2EMO robot in action. 
+
 .. raw:: html
 
    <iframe
