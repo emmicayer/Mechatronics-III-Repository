@@ -29,7 +29,7 @@ Our group decided to do a combination of out sourced assembly and in-lab assembl
 
 For the board settings, our team decided on the recommended four layer 1.6 mm board with components only on the top side of the board. This allows for ease of assembly, which reduces cost and makes it easier for us to assemble our own components. The top and bottom layers were used for all traces, while the 2nd layer was ground and the 3rd was VDD. These inner two layers allowed for more simple traces using vias as compared to a two layer board while also enhancing heat transfer away from power components. We included copper pours with vias around our voltage regulators to keep those components as cool as possible.
 
-.. figure:: photos/Unwired Board.jpeg
+.. figure:: photos/UnwiredBoard.jpg
    :align: center
    :height: 500px
 
