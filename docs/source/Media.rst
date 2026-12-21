@@ -12,8 +12,7 @@ Completed B2EMO
 B2EMO Demonstration
 --------------------
 
-The following video shows the B2EMO robot in action. 
-
+The following video shows the B2EMO robot in action.
 .. raw:: html
    <iframe
        width="560"
