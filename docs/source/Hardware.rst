@@ -61,7 +61,7 @@ Additional Documentation
 
 For the microcontroller pin assignments and electrical connections, see the :doc: 'Pinout and Wiring Diagram' page. 
 
-For information about the circuit board, see the :doc: 'Printed Circuit Board Design' page. 
+For information about the circuit board, see the 'Printed Circuit Board Design' page. 
 
-For implementation details, see the :doc: 'Software' page. 
+For implementation details, see the 'Software' page. 
 
