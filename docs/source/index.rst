@@ -3,7 +3,7 @@ Mechatronics B2EMO Robot Documentation
 
 .. figure:: photos/B2EMOStanding.png
    :align: center
-   :height: 500px
+   :height: 400px
 
 
 Project Overview
