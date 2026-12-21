@@ -8,7 +8,7 @@ We chose this pin configuration based on the STM32F411RET6 documentation and the
 
 STM32 Pinout 
 --------
-.. figure:: photos/B2EMO Pinout.png
+.. figure:: docs/source/photos/B2EMO Pinout.png
    :align: center
    :height: 500px
 
