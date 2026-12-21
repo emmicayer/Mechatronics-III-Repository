@@ -25,6 +25,8 @@
 #include "LED.h"
 #include "motor.h"
 #include "StateMachine.h"
+#include "encoder.h"
+#include "bmi270.h"
 
 /* USER CODE END Includes */
 
@@ -49,35 +51,65 @@ I2C_HandleTypeDef hi2c1;
 TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
-TIM_HandleTypeDef htim4;
 
 PCD_HandleTypeDef hpcd_USB_OTG_FS;
 
 /* USER CODE BEGIN PV */
-//HAL_StatusTypeDef bmiStatus = HAL_ERROR;
-//uint8_t bmiChipId = 0;
-//uint32_t bmiI2cError = 0;
-//
-//uint32_t i2cCr1Before = 0;
-//uint32_t i2cSr2Before = 0;
-//uint32_t i2cSr2After = 0;
-//
-//
-//uint32_t gpioBMode = 0;
-//uint32_t gpioBType = 0;
-//uint32_t gpioBAlt = 0;
-//uint32_t gpioBClock = 0;
-//uint32_t i2c1Clock = 0;
+static constexpr uint16_t ImuHalAddress = BMI2_I2C_PRIM_ADDR << 1;
+static constexpr uint32_t ImuI2cTimeoutMs = 20;
+static constexpr uint32_t ImuPollIntervalMs = 20;
+static constexpr uint8_t PartyBodyGyroAxis = 2; // Z = 2.
+static constexpr float PartyLiftFullFadeMetersPerSecond = 0.04f;
+static constexpr float PartyHeadFullFadeDeg = 1.0f;
+static constexpr float PartyBodyFullFadeDeg = 8.0f;
+static constexpr uint32_t PartyImuPollIntervalMs = 8;
+static constexpr uint32_t PartyImuReadTimeoutMs = 8;
+static constexpr uint32_t PartyMotorStopGuardMs = 12;
+static constexpr uint32_t PartyMaxSampleGapMs = 40;
+static constexpr uint32_t PartyCalibrationMs = 300;
+static constexpr uint32_t PartySettleMs = 200;
+static constexpr uint32_t PartyStepHoldMs = 1000;
+static constexpr uint32_t PartyLoopCount = 2;
+static constexpr uint8_t RestLedBrightness = 30;
+static constexpr uint8_t PartyColorTransfer = 30;
+static_assert(RestLedBrightness >= PartyColorTransfer &&
+              RestLedBrightness + PartyColorTransfer <= 100,
+              "Each Party Mode color channel must have room for a full transfer.");
+static constexpr uint32_t PartyLiftDriveMs = 1300;
+static constexpr uint32_t PartyHeadDriveMs = 45;
+static constexpr uint32_t PartyBodyDriveMs = 400;
+static bmi2_dev imuDevice{};
+static uint32_t imuReadTimeoutMs = ImuI2cTimeoutMs;
+
+volatile uint8_t imuChipId = 0;
+volatile int8_t imuInitStatus = BMI2_E_DEV_NOT_FOUND;
+volatile int8_t imuReadStatus = BMI2_OK;
+volatile uint32_t imuI2cError = HAL_I2C_ERROR_NONE;
+volatile bool imuI2cResetAttempted = false;
+volatile bool imuI2cBusyBeforeRead = false;
+volatile uint32_t imuSampleCount = 0;
+volatile int16_t imuAccelRaw[3] = {};
+volatile int16_t imuGyroRaw[3] = {};
+volatile float partyMotionEstimate = 0.0f;
+volatile uint8_t partyFadePercent = 0;
+volatile uint32_t partyMotionSampleCount[3] = {}; // Lift, head tilt, body rotation.
+volatile uint32_t partyLedUpdateCount = 0;
+volatile uint32_t partyLastBodyLegSamples = 0;
+volatile uint32_t partyLastBodyLegLedUpdates = 0;
 
 LED LEDs = LED(&htim1,TIM_CHANNEL_1,TIM_CHANNEL_2,TIM_CHANNEL_3);
-// Create motor objects
+
 motor lin_lift(GPIOC, GPIO_PIN_2, GPIOC, GPIO_PIN_3); // IN1 = PC2, IN2 = PC3
 motor mot_rot(GPIOC, GPIO_PIN_4, GPIOC, GPIO_PIN_5); // IN1 = PC4, IN2 = PC5
-//motor mot_rot(GPIOC, GPIO_PIN_4, GPIOC, GPIO_PIN_5, &htim4, TIM_CHANNEL_2); // IN1 = PC4, IN2 = PC5
 motor mot_tilt(GPIOB, GPIO_PIN_12, GPIOB, GPIO_PIN_13); // IN1 = PB12, IN2 = PB13
 
-// State machine
 StateMachine StateMachine(lin_lift, mot_rot, mot_tilt);
+
+encoder encoder_tilt(&htim2);
+encoder encoder_rot(&htim3);
+
+volatile int64_t encoder_tilt_counts = 0;
+volatile int64_t encoder_rot_counts = 0;
 
 /* USER CODE END PV */
 
@@ -88,7 +120,6 @@ static void MX_I2C1_Init(void);
 static void MX_TIM1_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
-static void MX_TIM4_Init(void);
 static void MX_USB_OTG_FS_PCD_Init(void);
 /* USER CODE BEGIN PFP */
 
@@ -96,7 +127,437 @@ static void MX_USB_OTG_FS_PCD_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static BMI2_INTF_RETURN_TYPE imuReadRegister(uint8_t reg, uint8_t *data,
+                                            uint32_t length, void *context)
+{
+    auto *i2c = static_cast<I2C_HandleTypeDef *>(context);
+    const auto status = HAL_I2C_Mem_Read(i2c, ImuHalAddress, reg,
+                                        I2C_MEMADD_SIZE_8BIT, data,
+                                        static_cast<uint16_t>(length), imuReadTimeoutMs);
+    if (status != HAL_OK)
+    {
+        imuI2cError = HAL_I2C_GetError(i2c);
+        return BMI2_E_COM_FAIL;
+    }
+    return BMI2_INTF_RET_SUCCESS;
+}
 
+static BMI2_INTF_RETURN_TYPE imuWriteRegister(uint8_t reg, const uint8_t *data,
+                                             uint32_t length, void *context)
+{
+    auto *i2c = static_cast<I2C_HandleTypeDef *>(context);
+    // The blocking STM32 HAL write reads the buffer, but its parameter is non-const.
+    const auto status = HAL_I2C_Mem_Write(i2c, ImuHalAddress, reg, I2C_MEMADD_SIZE_8BIT,
+                                         const_cast<uint8_t *>(data),
+                                         static_cast<uint16_t>(length), ImuI2cTimeoutMs);
+    if (status != HAL_OK)
+    {
+        imuI2cError = HAL_I2C_GetError(i2c);
+        return BMI2_E_COM_FAIL;
+    }
+    return BMI2_INTF_RET_SUCCESS;
+}
+
+static void imuDelayUs(uint32_t periodUs, void *)
+{
+    // Round up because Bosch specifies minimum waits in microseconds.
+    if (periodUs != 0)
+    {
+        HAL_Delay((periodUs + 999U) / 1000U);
+    }
+}
+
+static int8_t initImu()
+{
+    imuDevice.intf = BMI2_I2C_INTF;
+    imuDevice.intf_ptr = &hi2c1;
+    imuDevice.read = imuReadRegister;
+    imuDevice.write = imuWriteRegister;
+    imuDevice.delay_us = imuDelayUs;
+    imuDevice.read_write_len = 32;
+
+    HAL_Delay(10);
+    constexpr uint32_t i2cPins = GPIO_PIN_6 | GPIO_PIN_7;
+    if (__HAL_I2C_GET_FLAG(&hi2c1, I2C_FLAG_BUSY) &&
+        (GPIOB->IDR & i2cPins) == i2cPins)
+    {
+        // Reinitialize only when SCL and SDA are both released.
+        imuI2cResetAttempted = true;
+        __HAL_RCC_I2C1_FORCE_RESET();
+        (void)RCC->APB1RSTR; // Complete the reset write before releasing it.
+        __HAL_RCC_I2C1_RELEASE_RESET();
+        MX_I2C1_Init();
+    }
+    imuI2cBusyBeforeRead = __HAL_I2C_GET_FLAG(&hi2c1, I2C_FLAG_BUSY);
+
+    uint8_t chipId = 0;
+    const auto probeStatus = imuReadRegister(BMI2_CHIP_ID_ADDR, &chipId, 1, &hi2c1);
+    imuChipId = chipId;
+    if (probeStatus != BMI2_INTF_RET_SUCCESS)
+    {
+        return BMI2_E_COM_FAIL;
+    }
+    if (chipId != BMI270_CHIP_ID)
+    {
+        return BMI2_E_DEV_NOT_FOUND;
+    }
+
+    int8_t status = bmi270_init(&imuDevice);
+    if (status != BMI2_OK)
+    {
+        return status;
+    }
+
+    bmi2_sens_config config[2]{};
+    config[0].type = BMI2_ACCEL;
+    config[1].type = BMI2_GYRO;
+    status = bmi2_get_sensor_config(config, 2, &imuDevice);
+    if (status != BMI2_OK)
+    {
+        return status;
+    }
+
+    config[0].cfg.acc.odr = BMI2_ACC_ODR_100HZ;
+    config[0].cfg.acc.range = BMI2_ACC_RANGE_4G;
+    config[1].cfg.gyr.odr = BMI2_GYR_ODR_100HZ;
+    config[1].cfg.gyr.range = BMI2_GYR_RANGE_500;
+    status = bmi2_set_sensor_config(config, 2, &imuDevice);
+    if (status != BMI2_OK)
+    {
+        return status;
+    }
+
+    const uint8_t sensors[] = {BMI2_ACCEL, BMI2_GYRO};
+    return bmi2_sensor_enable(sensors, 2, &imuDevice);
+}
+
+static bool pollImu(uint8_t readyMask = BMI2_DRDY_ACC | BMI2_DRDY_GYR,
+                    uint32_t intervalMs = ImuPollIntervalMs)
+{
+    static uint32_t lastPollMs = 0;
+    const uint32_t now = HAL_GetTick();
+    if (imuInitStatus != BMI2_OK || now - lastPollMs < intervalMs)
+    {
+        return false;
+    }
+    lastPollMs = now;
+
+    bmi2_sens_data sample{};
+    imuReadStatus = bmi2_get_sensor_data(&sample, &imuDevice);
+    if (imuReadStatus != BMI2_OK || (sample.status & readyMask) != readyMask)
+    {
+        return false;
+    }
+
+    if (sample.status & BMI2_DRDY_ACC)
+    {
+        imuAccelRaw[0] = sample.acc.x;
+        imuAccelRaw[1] = sample.acc.y;
+        imuAccelRaw[2] = sample.acc.z;
+    }
+    if (sample.status & BMI2_DRDY_GYR)
+    {
+        imuGyroRaw[0] = sample.gyr.x;
+        imuGyroRaw[1] = sample.gyr.y;
+        imuGyroRaw[2] = sample.gyr.z;
+    }
+    ++imuSampleCount;
+    return true;
+}
+
+void updateEncoders()
+{
+	// Read the timers and update the stored positions
+	encoder_tilt.update();
+	encoder_rot.update();
+
+	// Copy the new positions into variables
+	encoder_tilt_counts = encoder_tilt.counts();
+	encoder_rot_counts = encoder_rot.counts();
+}
+
+
+void delayWithEncoderUpdates(uint32_t delay_ms)
+{
+	uint32_t start_time = HAL_GetTick();
+	while ((HAL_GetTick() - start_time) < delay_ms)
+	{
+		updateEncoders();
+		HAL_Delay(1);
+	}
+
+	// Record movement since last update
+	updateEncoders();
+}
+
+enum class PartyMotion : uint8_t { lift, headTilt, bodyRotation };
+
+enum PartyColorChannel : uint8_t { PartyRed, PartyGreen, PartyBlue };
+using PartyColor = uint8_t[3];
+
+struct PartyFade
+{
+    PartyMotion motion;
+    float fullScale;
+    PartyColorChannel fromChannel;
+    PartyColorChannel toChannel;
+    uint8_t appliedTransfer = 0;
+};
+
+struct PartyReading
+{
+    float primary;
+    float secondary;
+};
+
+static bool readPartyMotion(PartyMotion motion, PartyReading &reading)
+{
+    const bool lift = motion == PartyMotion::lift;
+    const uint8_t readyMask = lift ? BMI2_DRDY_ACC : BMI2_DRDY_GYR;
+    // Avoid the HAL's longer BUSY wait during a timed motor move.
+    if (__HAL_I2C_GET_FLAG(&hi2c1, I2C_FLAG_BUSY) ||
+        !pollImu(readyMask, PartyImuPollIntervalMs))
+    {
+        return false;
+    }
+
+    constexpr float accelerationPerCount = (4.0f * 9.80665f) / 32768.0f;
+    constexpr float angularRatePerCount = BMI2_GYR_RANGE_500_VAL / 32768.0f;
+    switch (motion)
+    {
+        case PartyMotion::lift:
+            reading = {imuAccelRaw[2] * accelerationPerCount, 0.0f};
+            break;
+        case PartyMotion::headTilt:
+            reading = {imuGyroRaw[0] * angularRatePerCount, imuGyroRaw[1] * angularRatePerCount};
+            break;
+        case PartyMotion::bodyRotation:
+            reading = {imuGyroRaw[PartyBodyGyroAxis] * angularRatePerCount, 0.0f};
+            break;
+    }
+    return true;
+}
+
+static void setPartyFadeColor(PartyFade &fade, PartyColor &color, uint8_t transfer)
+{
+    const int delta = static_cast<int>(transfer) - fade.appliedTransfer;
+    if (delta == 0)
+    {
+        return;
+    }
+
+    // Adjust this motion's two channels and carry the result into the next leg.
+    color[fade.fromChannel] -= delta;
+    color[fade.toChannel] += delta;
+    fade.appliedTransfer = transfer;
+    LEDs.setcolor(color[PartyRed], color[PartyGreen], color[PartyBlue]);
+    ++partyLedUpdateCount;
+}
+
+struct PartyMotionSamples
+{
+    PartyReading baseline;
+    uint32_t previousSampleMs;
+    uint8_t startTransfer;
+    uint8_t targetTransfer;
+    float previousActivity = 0.0f;
+    float travel = 0.0f;
+};
+
+static void applyPartySample(PartyFade &fade, PartyColor &color, PartyMotionSamples &samples,
+                             const PartyReading &reading, uint32_t now)
+{
+    const float primary = reading.primary - samples.baseline.primary;
+    const float secondary = reading.secondary - samples.baseline.secondary;
+    const float primaryMagnitude = primary < 0.0f ? -primary : primary;
+    const float secondaryMagnitude = secondary < 0.0f ? -secondary : secondary;
+    const float magnitude = primaryMagnitude > secondaryMagnitude ? primaryMagnitude : secondaryMagnitude;
+    const float deadband = fade.motion == PartyMotion::lift ? 0.06f : 0.75f;
+    const float activity = magnitude > deadband ? magnitude - deadband : 0.0f;
+
+    const uint32_t elapsedMs = now - samples.previousSampleMs;
+    samples.previousSampleMs = now;
+    if (elapsedMs <= PartyMaxSampleGapMs)
+    {
+        // Integrate movement magnitude once. Lift integrates |a| as a motion
+        // measure and the gyro legs integrate |rate| as angular travel.
+        samples.travel += (samples.previousActivity + activity) * 0.5f * (elapsedMs / 1000.0f);
+    }
+    samples.previousActivity = activity;
+
+    const float fraction = samples.travel >= fade.fullScale ? 1.0f : samples.travel / fade.fullScale;
+    const float transfer = samples.startTransfer +
+                           (static_cast<int>(samples.targetTransfer) - samples.startTransfer) * fraction;
+    partyMotionEstimate = samples.travel;
+    partyFadePercent = static_cast<uint8_t>(fraction * 100.0f + 0.5f);
+    setPartyFadeColor(fade, color, static_cast<uint8_t>(transfer + 0.5f));
+}
+
+static void trackPartyMotion(PartyFade &fade, PartyColor &color, PartyMotionSamples &samples,
+                             uint32_t durationMs, uint32_t stopGuardMs)
+{
+    const uint32_t start = HAL_GetTick();
+    uint32_t elapsed = 0;
+    while ((elapsed = HAL_GetTick() - start) < durationMs)
+    {
+        updateEncoders();
+        PartyReading reading{};
+        if (durationMs - elapsed > stopGuardMs && readPartyMotion(fade.motion, reading))
+        {
+            ++partyMotionSampleCount[static_cast<uint8_t>(fade.motion)];
+            applyPartySample(fade, color, samples, reading, HAL_GetTick());
+        }
+        HAL_Delay(1);
+    }
+    updateEncoders();
+}
+
+static void runPartyLeg(motor &drive, bool forward, uint32_t driveMs, PartyFade &fade,
+                        PartyColor &color)
+{
+    partyMotionEstimate = 0.0f;
+    partyFadePercent = 0;
+    const bool bodyRotation = fade.motion == PartyMotion::bodyRotation;
+    const auto motionIndex = static_cast<uint8_t>(fade.motion);
+    const uint32_t initialMotionSamples = partyMotionSampleCount[motionIndex];
+    const uint32_t initialLedUpdates = partyLedUpdateCount;
+    PartyReading sum{};
+    uint32_t sampleCount = 0;
+    const uint32_t calibrationStart = HAL_GetTick();
+    while (HAL_GetTick() - calibrationStart < PartyCalibrationMs)
+    {
+        updateEncoders();
+        PartyReading reading{};
+        if (readPartyMotion(fade.motion, reading))
+        {
+            sum.primary += reading.primary;
+            sum.secondary += reading.secondary;
+            ++sampleCount;
+        }
+        HAL_Delay(1);
+    }
+
+    if (forward)
+    {
+        drive.forward();
+    }
+    else
+    {
+        drive.reverse();
+    }
+
+    if (sampleCount == 0)
+    {
+        // The motor sequence can complete even if no stationary IMU baseline was obtained.
+        delayWithEncoderUpdates(driveMs);
+        drive.stop();
+        delayWithEncoderUpdates(PartySettleMs);
+    }
+    else
+    {
+        const PartyReading baseline{sum.primary / sampleCount, sum.secondary / sampleCount};
+        uint8_t target = forward ? PartyColorTransfer : 0;
+        if (bodyRotation)
+        {
+            // Choose the farther color endpoint so consecutive turns in the same
+            // direction still have room to fade from the current LED color.
+            target = 2 * fade.appliedTransfer < PartyColorTransfer ? PartyColorTransfer : 0;
+        }
+        PartyMotionSamples samples{baseline, HAL_GetTick(), fade.appliedTransfer, target};
+        trackPartyMotion(fade, color, samples, driveMs, PartyMotorStopGuardMs);
+        drive.stop();
+        trackPartyMotion(fade, color, samples, PartySettleMs, 0);
+    }
+
+    if (bodyRotation)
+    {
+        partyLastBodyLegSamples = partyMotionSampleCount[motionIndex] - initialMotionSamples;
+        partyLastBodyLegLedUpdates = partyLedUpdateCount - initialLedUpdates;
+    }
+
+    // Hold the color that the last motion reached during the pause.
+    delayWithEncoderUpdates(PartyStepHoldMs);
+}
+
+static void runPartyMode()
+{
+    for (auto &count : partyMotionSampleCount)
+    {
+        count = 0;
+    }
+    partyLedUpdateCount = 0;
+    partyLastBodyLegSamples = 0;
+    partyLastBodyLegLedUpdates = 0;
+    if (imuInitStatus != BMI2_OK)
+    {
+        // The IMU may have missed its startup probe. Try again while all motors are stopped.
+        imuInitStatus = initImu();
+    }
+
+    PartyColor color{RestLedBrightness, RestLedBrightness, RestLedBrightness};
+    PartyFade lift{PartyMotion::lift, PartyLiftFullFadeMetersPerSecond, PartyRed, PartyGreen};
+    PartyFade head{PartyMotion::headTilt, PartyHeadFullFadeDeg, PartyBlue, PartyRed};
+    PartyFade body{PartyMotion::bodyRotation, PartyBodyFullFadeDeg, PartyGreen, PartyBlue};
+
+    imuReadTimeoutMs = PartyImuReadTimeoutMs;
+    for (uint32_t loop = 0; loop < PartyLoopCount; ++loop)
+    {
+        runPartyLeg(lin_lift, true, PartyLiftDriveMs, lift, color);
+        runPartyLeg(lin_lift, false, PartyLiftDriveMs, lift, color);
+        runPartyLeg(lin_lift, true, PartyLiftDriveMs, lift, color);
+        runPartyLeg(mot_tilt, true, PartyHeadDriveMs, head, color);
+        runPartyLeg(mot_rot, true, PartyBodyDriveMs, body, color);
+        runPartyLeg(mot_rot, false, PartyBodyDriveMs, body, color);
+        runPartyLeg(mot_rot, false, PartyBodyDriveMs, body, color);
+        runPartyLeg(mot_rot, true, PartyBodyDriveMs, body, color);
+        runPartyLeg(mot_tilt, false, PartyHeadDriveMs, head, color);
+        runPartyLeg(lin_lift, false, PartyLiftDriveMs, lift, color);
+    }
+    imuReadTimeoutMs = ImuI2cTimeoutMs;
+    StateMachine.finishPartyMode();
+}
+
+bool moveRotationToCount(int64_t target, uint32_t timeout_ms)
+{
+    uint32_t start_time = HAL_GetTick();
+
+    updateEncoders();
+
+    // Decide which way to move based on the current position.
+    if (encoder_rot_counts < target)
+    {
+        mot_rot.forward();
+
+        while (encoder_rot_counts < target)
+        {
+            updateEncoders();
+
+            if ((HAL_GetTick() - start_time) >= timeout_ms)
+            {
+                mot_rot.stop();
+                return false;
+            }
+        }
+    }
+    else if (encoder_rot_counts > target)
+    {
+        mot_rot.reverse();
+
+        while (encoder_rot_counts > target)
+        {
+            updateEncoders();
+
+            if ((HAL_GetTick() - start_time) >= timeout_ms)
+            {
+                mot_rot.stop();
+                return false;
+            }
+        }
+    }
+
+    mot_rot.stop();
+    return true;
+}
 /* USER CODE END 0 */
 
 /**
@@ -132,40 +593,22 @@ int main(void)
   MX_TIM1_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
-  MX_TIM4_Init();
   MX_USB_OTG_FS_PCD_Init();
   /* USER CODE BEGIN 2 */
+  imuInitStatus = initImu();
 
-  //  constexpr uint16_t bmiAddress = (0x68U << 1);
-//
-//  HAL_Delay(10);
-//
-//  i2cCr1Before = I2C1->CR1;
-//  i2cSr2Before = I2C1->SR2;
-//
-//  gpioBMode  = GPIOB->MODER;
-//  gpioBType  = GPIOB->OTYPER;
-//  gpioBAlt   = GPIOB->AFR[1];
-//  gpioBClock = RCC->AHB1ENR;
-//  i2c1Clock  = RCC->APB1ENR;
-//
-//  bmiStatus = HAL_I2C_Mem_Read(
-//      &hi2c1,
-//      bmiAddress,
-//      0x00,
-//      I2C_MEMADD_SIZE_8BIT,
-//      &bmiChipId,
-//      1,
-//      100
-//  );
-//
-//  bmiI2cError = HAL_I2C_GetError(&hi2c1);
-//  i2cSr2After = I2C1->SR2;
+  if (encoder_tilt.start() != HAL_OK ||
+		  encoder_rot.start() != HAL_OK)
+  {
+	  Error_Handler();
+  }
+
+  encoder_tilt.zero();
+  encoder_rot.zero();
+
 
   LEDs.enable();
   StateMachine.init();
-
-
 
   /* USER CODE END 2 */
 
@@ -173,18 +616,17 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
+	  updateEncoders();
+	  pollImu();
+
 	  bool touch1Pressed =
-	      (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_0) == GPIO_PIN_SET);
-
+	  	      (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_0) == GPIO_PIN_SET);
 	  bool touch2Pressed =
-	      (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_1) == GPIO_PIN_SET);
-
+	  	      (HAL_GPIO_ReadPin(GPIOC, GPIO_PIN_1) == GPIO_PIN_SET);
 	  bool touch3Pressed =
-	      (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0) == GPIO_PIN_SET);
+	  	      (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_0) == GPIO_PIN_SET);
 
 	  StateMachine.update(touch1Pressed, touch2Pressed, touch3Pressed);
-
-
 
 
 	  // Perform actions for the current state
@@ -192,91 +634,71 @@ int main(void)
 	  switch (StateMachine.getState())
 	  {
 		  case State::rest:
-			  LEDs.setcolor(0, 0, 0);
-			  // TODO: stop the motors
+			  LEDs.setcolor(RestLedBrightness, RestLedBrightness, RestLedBrightness);
+
+
 			  break;
 		  case State::body_raise:
 			  LEDs.setcolor(100, 0, 0); // Red
+//			  if (!moveRotationToCount(500, 2000))
+//			      {
+//			          break;
+//			      }
 			  lin_lift.forward();
-			  HAL_Delay(500);
+			  delayWithEncoderUpdates(1300);
 			  lin_lift.stop();
-			  HAL_Delay(3000);
+			  delayWithEncoderUpdates(3000);
 			  lin_lift.reverse();
-			  HAL_Delay(500);
+			  delayWithEncoderUpdates(1300);
 			  lin_lift.stop();
-			  //	  mot_line.forward();
 			  break;
 		  case State::body_rotation:
 			  LEDs.setcolor(0, 100, 0); // Green
+			  lin_lift.forward();
+			  delayWithEncoderUpdates(1300);
+			  lin_lift.stop();
+			  delayWithEncoderUpdates(1000);
 			  mot_rot.forward();
-			  HAL_Delay(500);
+			  delayWithEncoderUpdates(250);
 			  mot_rot.stop();
-			  HAL_Delay(3000);
+			  delayWithEncoderUpdates(2000);
 			  mot_rot.reverse();
-			  HAL_Delay(500);
+			  delayWithEncoderUpdates(500);
 			  mot_rot.stop();
-			  //	  mot_body.forward();
+			  delayWithEncoderUpdates(2000);
+			  mot_rot.forward();
+			  HAL_Delay(250);
+			  mot_rot.stop();
+			  delayWithEncoderUpdates(500);
+			  lin_lift.reverse();
+			  delayWithEncoderUpdates(1300);
+			  lin_lift.stop();
+			  //	  mot_body.forward();f
 			  break;
 		  case State::head_tilt:
-			  LEDs.setcolor(0, 0, 100); //
+			  LEDs.setcolor(0, 0, 100); // Blue
+			  lin_lift.forward();
+			  delayWithEncoderUpdates(1300);
+			  lin_lift.stop();
+			  delayWithEncoderUpdates(1000);
 			  mot_tilt.forward();
-			  HAL_Delay(200);
+			  delayWithEncoderUpdates(25);
 			  mot_tilt.stop();
-			  HAL_Delay(3000);
+			  delayWithEncoderUpdates(3000);
 			  mot_tilt.reverse();
-			  HAL_Delay(200);
+			  delayWithEncoderUpdates(25);
 			  mot_tilt.stop();
+			  delayWithEncoderUpdates(500);
+			  lin_lift.reverse();
+			  delayWithEncoderUpdates(1300);
+			  lin_lift.stop();
 			  //	  mot_head.forward();
 			  break;
-
+		  case State::party_mode:
+			  runPartyMode();
+			  break;
 	  }
-
-
-	  /* USER CODE END WHILE */
-	  // mot_rot.init();
-	  //mot_tilt.init();
-//	  LEDs.setcolor(100,100,100);
-//
-//	  HAL_Delay(1000);
-
-	  // mot_rot.reverse();
-//	  // mot_tilt.reverse();
-//	  mot_tilt.reverse();
-//	  HAL_Delay(500);
-//	  mot_tilt.stop();
-//	  HAL_Delay(3000);
-//	  mot_tilt.forward();
-////	  LEDs.setcolor(100,0,0);
-//	  HAL_Delay(500);
-//	  mot_tilt.stop();
-
-//	  LEDs.setcolor(0,100,0);
-//
-//	  HAL_Delay(1000);
-//
-//	  LEDs.setcolor(0,0,100);
-//
-//	  HAL_Delay(1000);
-//
-//	  LEDs.setcolor(0,0,0);
-//
-//	  HAL_Delay(1000);
-//
-//	  LEDs.setcolor(50,50,50);
-	  // mot_rot.stop();
-	  // mot_tilt.stop();
-	  // mot_lin.stop();
-
-//	  HAL_Delay(1000);
-//
-//	  LEDs.setcolor(100,20,90);
-//
-//	  HAL_Delay(1000);
-//
-//	  LEDs.setcolor(0,0,0);
-
-//	  HAL_Delay(2000);
-
+    /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
   }
@@ -530,59 +952,6 @@ static void MX_TIM3_Init(void)
   /* USER CODE BEGIN TIM3_Init 2 */
 
   /* USER CODE END TIM3_Init 2 */
-
-}
-
-/**
-  * @brief TIM4 Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_TIM4_Init(void)
-{
-
-  /* USER CODE BEGIN TIM4_Init 0 */
-
-  /* USER CODE END TIM4_Init 0 */
-
-  TIM_MasterConfigTypeDef sMasterConfig = {0};
-  TIM_OC_InitTypeDef sConfigOC = {0};
-
-  /* USER CODE BEGIN TIM4_Init 1 */
-
-  /* USER CODE END TIM4_Init 1 */
-  htim4.Instance = TIM4;
-  htim4.Init.Prescaler = 0;
-  htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim4.Init.Period = 65535;
-  htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-  htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-  if (HAL_TIM_PWM_Init(&htim4) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
-  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
-  if (HAL_TIMEx_MasterConfigSynchronization(&htim4, &sMasterConfig) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sConfigOC.OCMode = TIM_OCMODE_PWM1;
-  sConfigOC.Pulse = 0;
-  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
-  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
-  if (HAL_TIM_PWM_ConfigChannel(&htim4, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_TIM_PWM_ConfigChannel(&htim4, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN TIM4_Init 2 */
-
-  /* USER CODE END TIM4_Init 2 */
-  HAL_TIM_MspPostInit(&htim4);
 
 }
 

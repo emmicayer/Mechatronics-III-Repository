@@ -19,6 +19,8 @@ void StateMachine::init()
     mot_line.init();
     mot_body.init();
     mot_head.init();
+    pendingTouchState = State::rest;
+    partyTouchLatched = false;
     enterState(State::rest);
 }
 
@@ -29,19 +31,42 @@ void StateMachine::update(bool touch1Pressed, bool touch2Pressed, bool touch3Pre
     switch (currentState)
     {
         case State::rest:
-            if (touch1Pressed)
+        {
+            // Require both party pads to be released before accepting those pads again.
+            if (partyTouchLatched && !touch2Pressed && !touch3Pressed)
             {
+                partyTouchLatched = false;
+            }
+            if (!partyTouchLatched && touch2Pressed && touch3Pressed)
+            {
+                partyTouchLatched = true;
+                pendingTouchState = State::rest;
+                enterState(State::party_mode);
+            }
+            else if (touch1Pressed)
+            {
+                pendingTouchState = State::rest;
                 enterState(State::body_raise);
             }
-            else if (touch2Pressed)
+            else if (!partyTouchLatched)
             {
-                enterState(State::body_rotation);
-            }
-            else if (touch3Pressed)
-            {
-                enterState(State::head_tilt);
+                // Give the second pad time to go high before committing to a single-pad action.
+                const bool rotationOrTiltPressed = touch2Pressed || touch3Pressed;
+                const uint32_t now = HAL_GetTick();
+                if (pendingTouchState == State::rest && rotationOrTiltPressed)
+                {
+                    pendingTouchState = touch2Pressed ? State::body_rotation : State::head_tilt;
+                    pendingTouchStartTime = now;
+                }
+                if (pendingTouchState != State::rest &&
+                    (!rotationOrTiltPressed || now - pendingTouchStartTime >= PARTY_TOUCH_WINDOW_MS))
+                {
+                    enterState(pendingTouchState);
+                    pendingTouchState = State::rest;
+                }
             }
             break;
+        }
 
         case State::body_raise:
             // Perform body raise actions
@@ -68,6 +93,17 @@ void StateMachine::update(bool touch1Pressed, bool touch2Pressed, bool touch3Pre
                 enterState(State::rest);
             }
             break;
+        case State::party_mode:
+            // The sequence in main signals completion after the return moves.
+            break;
+    }
+}
+
+void StateMachine::finishPartyMode()
+{
+    if (currentState == State::party_mode)
+    {
+        enterState(State::rest);
     }
 }
 
@@ -101,6 +137,8 @@ void StateMachine::enterState(State newState)
         case State::head_tilt:
             // Actions for head tilt state
             // Start head tilt motor (mot_head.forward())
+            break;
+        case State::party_mode:
             break;
     }
 }

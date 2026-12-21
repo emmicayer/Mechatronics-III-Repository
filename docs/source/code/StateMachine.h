@@ -11,7 +11,7 @@
 #include "motor.h"
 #include <stdint.h>
 
-enum class State {rest, body_raise, body_rotation, head_tilt};
+enum class State {rest, body_raise, body_rotation, head_tilt, party_mode};
 
 class StateMachine
 {
@@ -20,6 +20,7 @@ public:
 	    void init();
 	    void update(bool touch1Pressed, bool touch2Pressed, bool touch3Pressed);
 
+	    void finishPartyMode();
 	    State getState() const;
 
 private:
@@ -33,6 +34,10 @@ private:
 	motor& mot_head;
 
 	uint32_t stateStartTime; // Time when the current state was entered
+	State pendingTouchState = State::rest;
+	uint32_t pendingTouchStartTime = 0;
+	bool partyTouchLatched = false;
+	static constexpr uint32_t PARTY_TOUCH_WINDOW_MS = 120;
 
 	// Durations for each state in milliseconds
 	static constexpr uint32_t BODY_RAISE_TIME_MS = 1000; // 1 second
