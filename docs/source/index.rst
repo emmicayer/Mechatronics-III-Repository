@@ -10,7 +10,7 @@ The custom curcuit board uses an STM32F411RET6 microcontroller to read inputs fr
 
 The embedded software is written in C++ and is organized into drivers for the individual hardware components. A state machine coordinates the robot's behavior in response to the user's touch inputs. 
 
-This documentation describes the robot's hardware, curcuit board design, wiring, mechanical design, and software. 
+This documentation describes the robot's hardware, curcuit board design, wiring, mechanical design, and software. The repository for this code can be found at https://github.com/emmicayer/Mechatronics-III-Repository. 
 
 
 
