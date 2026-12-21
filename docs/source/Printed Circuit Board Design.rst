@@ -20,7 +20,9 @@ Next was the inertial measurement unit. As per the data sheet, the SCL and SDA p
 
 For the lighting section of the PCB, we chose to use five RGB LEDs to form a ring-like eye for the robot. These LEDs show the motion state of the robot. Each LED pin input takes 20 mA, with a peak of 80 mA. The maximum output of the GPIO pins on the STM32 is 25 mA, so we implemented a MOSFET for each color to control the multiple LEDs. The LEDs are powered off VDD, not powered from the microcontroller itself, but the microcontroller will still control when the LEDs are on or off by sending a high signal to the MOSFET's gate pin. In our design, there is one transistor for each color, which means that all five LEDs must have the same color. Controlling the individual RGB value of each individual LED would have required a more complicated setup that we did not think was justified. The MCU pins we assigned to the LEDs allow for PWM control, meaning that any combination of red, green, and blue can be utilized with varying duty cycles.  
 
-
+.. figure:: photos/FusionBoard.jpg
+   :align: center
+   :height: 500px
 
 Assembly Choices
 --------
