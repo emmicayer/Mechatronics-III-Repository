@@ -24,6 +24,17 @@ For the lighting section of the PCB, we chose to use five RGB LEDs to form a rin
    :align: center
    :height: 500px
 
+PCB Schematic
+--------
+.. figure:: photos/B2EMOSchematic.jpg
+   :align: center
+   :height: 500px
+
+.. figure:: photos/B2EMOSchematic2.jpg
+   :align: center
+   :height: 500px
+
+
 Assembly Choices
 --------
 
